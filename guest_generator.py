@@ -265,11 +265,8 @@ def _save_device_entry(uid_key: str, device_id: str, client_ip: str, dev_tuple: 
 
 
 def generate_random_name(prefix: str = "AH") -> str:
-    clean_pfx = (prefix or "AH").strip().rstrip("_")
-    chars = string.ascii_uppercase + string.digits
-    suffix = "".join(random.choices(chars, k=5))
-    return f"{clean_pfx}_{suffix}"
-
+    suffix = "".join(random.choices(string.ascii_uppercase, k=5))
+    return f"AH_{suffix}"
 
 def generate_password() -> str:
     return hashlib.sha256((str(uuid.uuid4()) + str(time.time())).encode()).hexdigest().upper()
