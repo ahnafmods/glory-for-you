@@ -93,7 +93,7 @@ os.makedirs(TEMPLATES_DIR, exist_ok=True)
 os.makedirs(ASSETS_DIR, exist_ok=True)
 
 TOKEN_CACHE_TTL = 21600
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "AH9")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "AH99")
 
 # Battle Royale Configuration (Strictly BR Mode)
 BR_MODE_ID = 1
@@ -348,6 +348,10 @@ class BotState:
         else:
             self.paused.difference_update(targets)
             self.update_status(key, "ONLINE")
+        try:
+            br_engine.sync_uid_pause(targets, state)
+        except Exception:
+            pass
         return state
 
     def register_writer(self, uid, w):
@@ -2218,13 +2222,12 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         bot_state.create_meta["stage_text"] = f"Generating accounts · 0 of {count}"
         loop = asyncio.get_running_loop()
 
-        # Generate accounts via AccountGenerator in executor (Active mode: Level 2, 48 EXP)
         accounts = await loop.run_in_executor(
             None,
             lambda: AccountGenerator.generate_batch(
                 count=count,
                 region=region,
-                prefix="JXE",
+                prefix=password_prefix,
                 active_mode=True,
                 callback=_prog
             )
@@ -2239,7 +2242,6 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         bot_state.create_meta["step"] = 3
         bot_state.create_meta["stage_text"] = f"Preparing group for clan {clan_id}..."
 
-        # Save to team file
         team_accounts = [
             {
                 "uid": str(a["uid"]),
@@ -2259,7 +2261,6 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         gid = save_team_file(clan_id, region, team_accounts)
         _prog(f"[TEAM SAVED] Created Group {gid} ({len(accounts)} bots)")
 
-        # Pre-seed session cache with active tokens and real session keys (only when JWT exists)
         for a in accounts:
             uid_s = str(a["uid"])
             tok_val = a.get("jwt_token") or a.get("token")
@@ -2311,7 +2312,6 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
                 cache_set(uid_s, entry)
                 br_engine.cache_set(uid_s, entry)
 
-        # Launch workers for each bot
         _prog(f"[LAUNCH] Launching {len(accounts)} BR Glory bot workers into lobby...")
         for i, a in enumerate(accounts):
             uid_s = str(a["uid"])
@@ -2547,10 +2547,9 @@ async def api_create_team(request):
         body = await request.json()
         region = str(body.get("region", "BD")).upper()
         clan_id = str(body.get("clan_id", "")).strip() or "3101807266"
-        count = int(body.get("count", 4))
+        count = max(1, min(4, int(body.get("count", 4))))
         if bot_state.creating:
             return aiohttp.web.json_response({"ok": False, "error": "Creation already in progress"})
-        count = max(1, min(4, count))
         asyncio.create_task(create_four_accounts(region, clan_id, count, "JXE"))
         return aiohttp.web.json_response({"ok": True, "msg": f"Creating {count} JXE bots for {region}..."})
     except Exception as e:
@@ -2766,7 +2765,7 @@ async def api_start_guild(request):
         return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
     body = await request.json()
     guild_id = str(body.get("clan_id") or body.get("guild_id", "")).strip()
-    count = int(body.get("count", 4))
+    count = max(1, min(4, int(body.get("count", 4))))
     region = str(body.get("region", "BD")).upper()
     if not guild_id:
         return aiohttp.web.json_response({"ok": False, "error": "Guild / Clan ID is required"})
@@ -2991,6 +2990,10 @@ def _restart_team_accounts(t: dict) -> int:
     reg = str(t.get("region") or "BD").upper()
     clan = str(t.get("clan_id") or "")
     gid = str(t.get("group_id") or clan or "default")
+    try:
+        br_engine.reset_team_search_state(gid)
+    except Exception:
+        pass
     affected = 0
     for a in t.get("accounts", []):
         u = str(a.get("uid") or "")
@@ -3057,6 +3060,12 @@ async def api_team_action(request):
                     if u:
                         bot_state.toggle_pause(u, new_state)
                         affected += 1
+                if not new_state:
+                    try:
+                        tgid = str(t.get("group_id") or t.get("clan_id") or "default")
+                        br_engine.reset_team_search_state(tgid)
+                    except Exception:
+                        pass
             elif action == "restart":
                 affected += _restart_team_accounts(t)
         return aiohttp.web.json_response({"ok": True, "affected": affected})
@@ -3550,7 +3559,7 @@ async def api_admin_create_coupon(request):
     codes = []
     now_t = time.time()
     for _ in range(count):
-        code = "AH-" + secrets.token_hex(4).upper()
+        code = "JXE-" + secrets.token_hex(4).upper()
         coupons[code] = {"credits": credits, "created": now_t, "used_by": None}
         codes.append(code)
     save_coupons(coupons)
@@ -3987,3 +3996,8 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         print_warning("JXE Web System stopped.")
+    finally:
+        try:
+            br_engine.shutdown_udp_shards()
+        except Exception:
+            pass
